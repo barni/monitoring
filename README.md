@@ -61,7 +61,8 @@ mvn clean install
 ```
 
 The OWASP dependency-check scan runs only when the environment variable
-`NVD_API_KEY` is set, because the plugin requires an NVD API key and aborts the
+`NVD_API_KEY` is set and fails the build on vulnerabilities with a CVSS score
+of 7 or higher. It is skipped without the variable, because the plugin requires an NVD API key and aborts the
 build without one. Request a free key at
 https://nvd.nist.gov/developers/request-an-api-key and store it as the
 repository secret `NVD_API_KEY` for CI.
@@ -84,6 +85,8 @@ http://localhost/status
 Return current status of all service
 
 http://localhost/heartBeat?name=SERVICE1
-Heartbear call für SERVICE1 (GET only). Requests a browser marks with
-`Sec-Fetch-Site: cross-site` are rejected with HTTP 403, so a foreign web page
-cannot trigger heartbeats through a logged-in browser.
+Heartbear call für SERVICE1 (GET only). Requests a browser marks with a
+`Sec-Fetch-Site` other than `same-origin` or `none` are rejected with HTTP 403,
+so neither a foreign web page nor a sibling subdomain can trigger heartbeats
+through a logged-in browser. Clients that do not send the header (curl,
+scripts) are not affected.

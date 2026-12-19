@@ -2,18 +2,22 @@ package nrw.andresen.monitoring.services;
 
 import nrw.andresen.monitoring.HeartBeat;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.HtmlUtils;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 
@@ -39,7 +43,19 @@ public class MonitoringService {
     private static final int MAX_SEND_ATTEMPTS = 3;
 
     private static class Event {
-        LocalDateTime timestamp;
+        /**
+         * Wanduhrzeit des letzten Heartbeats. Nur fuer die Anzeige, nie fuer
+         * die Fristberechnung.
+         */
+        Instant timestamp;
+        /**
+         * Stand der monotonen Uhr beim letzten Heartbeat. Daraus wird die
+         * verstrichene Zeit berechnet. Die Wanduhr taugt dafuer nicht: Bei der
+         * Zeitumstellung im Herbst oder einer NTP-Korrektur springt sie
+         * zurueck, und ein ausgefallener Dienst bliebe bis zu einer Stunde
+         * ungemeldet.
+         */
+        long ticks;
         String name;
         boolean mailSend = false;
         int failedSends = 0;
@@ -51,8 +67,9 @@ public class MonitoringService {
          */
         boolean sending = false;
 
-        Event(String name, LocalDateTime timestamp) {
+        Event(String name, Instant timestamp, long ticks) {
             this.timestamp = timestamp;
+            this.ticks = ticks;
             this.name = name;
         }
     }
@@ -70,15 +87,28 @@ public class MonitoringService {
     private final int maxServices;
     private final int timeoutSeconds;
     private final Set<String> knownServices;
+    /** Monotone Uhr in Nanosekunden, im Betrieb System.nanoTime(). */
+    private final LongSupplier ticker;
 
     private final Map<String, Event> storage = new LinkedHashMap<>();
     private final Logger logger = LoggerFactory.getLogger(MonitoringService.class);
 
+    @Autowired
     public MonitoringService(EmailService emailService,
                              @Value("${monitoring.alert-recipient}") String alertRecipient,
                              @Value("${monitoring.max-services:100}") int maxServices,
                              @Value("${monitoring.timeout-seconds:120}") int timeoutSeconds,
                              @Value("${monitoring.known-services:}") Set<String> knownServices) {
+        this(emailService, alertRecipient, maxServices, timeoutSeconds, knownServices, System::nanoTime);
+    }
+
+    /**
+     * Mit austauschbarer Uhr, damit Tests Zeit vergehen lassen koennen, ohne zu
+     * warten.
+     */
+    public MonitoringService(EmailService emailService, String alertRecipient, int maxServices,
+                             int timeoutSeconds, Set<String> knownServices, LongSupplier ticker) {
+        this.ticker = ticker;
         this.emailService = emailService;
         this.alertRecipient = alertRecipient;
         this.maxServices = maxServices;
@@ -114,10 +144,11 @@ public class MonitoringService {
         HeartBeat heartBeat = new HeartBeat(name);
         if ( storage.containsKey(name)){
             event = storage.get(name);
-            heartBeat.setLastCall(event.timestamp);
-            event.timestamp = LocalDateTime.now();
+            heartBeat.setLastCall(localTime(event.timestamp));
+            event.timestamp = Instant.now();
+            event.ticks = ticker.getAsLong();
         }else{
-            event = new Event(name, LocalDateTime.now());
+            event = new Event(name, Instant.now(), ticker.getAsLong());
         }
 
         logger.debug("Received Heartbeat, name: "  + event.name);
@@ -164,7 +195,9 @@ public class MonitoringService {
         for (Map.Entry<String, Event> entry : storage.entrySet())
         {
             Event event = entry.getValue();
-            Duration duration = Duration.between(LocalDateTime.now(), event.timestamp);
+            Duration elapsed = elapsed(event);
+            // Anzeige wie bisher mit negativem Vorzeichen ("vor ...").
+            Duration duration = elapsed.negated();
             logger.debug("Check: " + event.name + " Duration: " + duration.getSeconds());
 
             if (event.sending) {
@@ -172,10 +205,10 @@ public class MonitoringService {
                 continue;
             }
 
-            if (duration.getSeconds() < -timeoutSeconds){
+            if (elapsed.compareTo(Duration.ofSeconds(timeoutSeconds)) > 0){
                 if ( !event.mailSend ){
                     String msg = "Kein Event für " + entry.getKey() +  " seit: " +
-                            event.timestamp.toString() +
+                            localTime(event.timestamp).toString() +
                             " Dauer: " +
                             duration.toString();
 
@@ -186,7 +219,7 @@ public class MonitoringService {
             }else{
                 if ( event.mailSend ){
                     String msg = "OK für " + entry.getKey() +  " Empfangen um: " +
-                            event.timestamp.toString() +
+                            localTime(event.timestamp).toString() +
                             " Dauer: " +
                             duration.toString();
 
@@ -230,6 +263,18 @@ public class MonitoringService {
     }
 
     /**
+     * Seit dem letzten Heartbeat verstrichene Zeit, gemessen an der monotonen
+     * Uhr und damit unabhaengig von Zeitumstellung und Uhrkorrekturen.
+     */
+    private Duration elapsed(Event event){
+        return Duration.ofNanos(ticker.getAsLong() - event.ticks);
+    }
+
+    private static LocalDateTime localTime(Instant instant){
+        return LocalDateTime.ofInstant(instant, ZoneId.systemDefault());
+    }
+
+    /**
      * Returns actual status
      *
      * @return Simple HTML String
@@ -243,9 +288,9 @@ public class MonitoringService {
             // wenn die Eingangspruefung spaeter gelockert wird.
             values.append("Name: ").append(HtmlUtils.htmlEscape(entry.getKey()));
             values.append("<br/>");
-            values.append("Last received: ").append(entry.getValue().timestamp.toString());
+            values.append("Last received: ").append(localTime(entry.getValue().timestamp).toString());
             values.append("<br/>");
-            values.append("Duration: ").append(Duration.between(LocalDateTime.now(), entry.getValue().timestamp));
+            values.append("Duration: ").append(elapsed(entry.getValue()).negated());
             values.append("<br/>");
         }
         return values.toString();
