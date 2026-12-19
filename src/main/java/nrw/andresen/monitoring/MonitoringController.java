@@ -43,9 +43,12 @@ public class MonitoringController {
      * Der Heartbeat aendert Zustand, ist aber ein GET. Ein Browser, der die
      * Basic-Zugangsdaten fuer die Statusseite gespeichert hat, schickt sie auch
      * mit, wenn eine fremde Webseite diese Adresse einbettet. Browser
-     * kennzeichnen solche Anfragen mit Sec-Fetch-Site: cross-site; die werden
-     * abgewiesen. Die eigentlichen Heartbeat-Clients (curl, Skripte) senden den
-     * Header nicht und sind nicht betroffen.
+     * kennzeichnen die Herkunft einer Anfrage im Header Sec-Fetch-Site.
+     * Zugelassen sind nur same-origin (eigene Seite) und none (Adresse direkt
+     * eingegeben). Alles andere wird abgewiesen, also cross-site, same-site
+     * (andere Subdomain derselben Domain) und unbekannte Werte. Die
+     * eigentlichen Heartbeat-Clients (curl, Skripte) senden den Header nicht
+     * und sind nicht betroffen.
      *
      * @param name unique identifier
      * @param fetchSite vom Browser gesetzter Header Sec-Fetch-Site, sonst null
@@ -55,7 +58,9 @@ public class MonitoringController {
     public HeartBeat heartBeat(@RequestParam(value="name") String name,
                                @RequestHeader(value="Sec-Fetch-Site", required=false) String fetchSite,
                                HttpServletRequest request) {
-        if ("cross-site".equalsIgnoreCase(fetchSite)) {
+        if (fetchSite != null
+                && !"same-origin".equalsIgnoreCase(fetchSite)
+                && !"none".equalsIgnoreCase(fetchSite)) {
             logger.warn("Heartbeat von fremder Webseite abgewiesen, Aufrufer: " + clientAddress(request));
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }

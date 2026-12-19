@@ -10,7 +10,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.1</version>
     </parent>
     <properties>
         <java.version>25</java.version>
@@ -80,13 +80,13 @@
                     <plugin>
                         <groupId>org.owasp</groupId>
                         <artifactId>dependency-check-maven</artifactId>
-                        <version>13.0.0</version>
+                        <version>13.1.0</version>
                         <configuration>
                             <nvdApiKey>${env.NVD_API_KEY}</nvdApiKey>
-                            <!-- Einkommentieren, damit gefundene Schwachstellen den
-                                 Build wirklich abbrechen. Der Standardwert ist 11,
-                                 d.h. der Scan meldet, schlaegt aber nie fehl. -->
-                            <!-- <failBuildOnCVSS>7</failBuildOnCVSS> -->
+                            <!-- Schwachstellen ab CVSS 7 (hoch) brechen den Build ab.
+                                 Der Standardwert ist 11, d.h. der Scan wuerde nur
+                                 melden und nie fehlschlagen. -->
+                            <failBuildOnCVSS>7</failBuildOnCVSS>
                         </configuration>
                         <executions>
                             <execution>

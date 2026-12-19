@@ -214,6 +214,25 @@ public class MonitoringControllerTests {
     }
 
     /**
+     * Auch eine andere Subdomain derselben Domain (same-site) und unbekannte
+     * Werte duerfen keinen Heartbeat ausloesen.
+     */
+    @Test
+    @WithMockUser
+    public void heartBeatShouldRejectSameSiteAndUnknownFetchSite() throws Exception {
+        this.mockMvc.perform(get("/heartBeat").param("name", "NACHBARSEITE")
+                        .header("Sec-Fetch-Site", "same-site"))
+                .andExpect(status().isForbidden());
+        this.mockMvc.perform(get("/heartBeat").param("name", "NACHBARSEITE")
+                        .header("Sec-Fetch-Site", "irgendwas"))
+                .andExpect(status().isForbidden());
+
+        this.mockMvc.perform(get("/status"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(Matchers.not(Matchers.containsString("NACHBARSEITE"))));
+    }
+
+    /**
      * Clients ohne den Header (curl, Skripte) und Aufrufe von der eigenen Seite
      * funktionieren weiter.
      */
